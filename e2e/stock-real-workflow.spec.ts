@@ -25,8 +25,8 @@ function levelRow(page: Page, locationPath: string) {
 
 async function openStockAction(page: Page, locationPath: string, action: string): Promise<void> {
     const row = levelRow(page, locationPath);
-    await row.locator('summary[aria-label^="More stock actions"]').click();
-    await row.getByRole('button', { name: action, exact: true }).click();
+    await row.locator('button[aria-label^="More stock actions"]').click();
+    await page.getByRole('dialog').getByRole('button', { name: action, exact: true }).click();
 }
 
 async function confirmAction(page: Page): Promise<void> {
@@ -100,15 +100,15 @@ test('registers a household and manages real inventory stock and activity', asyn
     await page.getByRole('button', { name: 'Save change' }).click();
     await expect(page.getByRole('status').filter({ hasText: 'Low stock threshold updated.' })).toBeVisible();
 
-    await openStockAction(page, 'Basement / Shelf', 'Correct');
-    await page.getByLabel('Observed quantity').fill('0');
+    await openStockAction(page, 'Basement / Shelf', 'Set count');
+    await page.getByLabel('New total on hand').fill('0');
     await confirmAction(page);
 
-    await levelRow(page, 'Basement / Shelf').getByRole('button', { name: 'Restock' }).click();
-    await page.locator('#stock-quantity').fill('1');
+    await openStockAction(page, 'Basement / Shelf', 'Restock');
+    await page.locator('#stock-quantity').fill('5');
     await confirmAction(page);
-    await openStockAction(page, 'Basement / Shelf', 'Dispose');
-    await page.locator('#stock-quantity').fill('1');
+    await openStockAction(page, 'Basement / Shelf', 'Use quantity');
+    await page.locator('#stock-quantity').fill('5');
     await confirmAction(page);
 
     await expect(levelRow(page, 'Basement')).toContainText('7 bottles');

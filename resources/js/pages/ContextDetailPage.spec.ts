@@ -277,7 +277,7 @@ describe('category and location note contexts', () => {
         expect(badges.text()).toContain('Unmonitored');
         expect(badges.text()).toContain('Buy soon');
         expect(badges.find('.bg-rose-50').exists()).toBe(false);
-        expect(wrapper!.findAll('button').some((button) => button.text() === 'Use 1')).toBe(false);
+        expect(wrapper!.findAll('button').find(button => button.text() === 'Use 1')!.attributes('disabled')).toBeDefined();
     });
 
     it('links all ancestors of a nested location back to the locations list', async () => {
@@ -343,7 +343,7 @@ describe('category and location note contexts', () => {
         expect(http.get).toHaveBeenCalledWith('/inventory-levels', { params: { 'filter[location_id]': '21', include: 'item.active_alerts,location', page: 1, per_page: 100 } });
         expect(wrapper!.text()).toContain('6 hoses');
         const itemRow = wrapper!.findAll('li').find((row) => row.text().includes('Hose'))!;
-        expect(itemRow.findAll('button').some((button) => button.text() === 'Restock')).toBe(true);
+        expect(itemRow.findAll('button').some((button) => button.text() === 'Restock')).toBe(false);
         expect(wrapper!.find('#item-to-restock').exists()).toBe(false);
         expect(wrapper!.text()).not.toContain('Restock here');
         expect(wrapper!.get('[aria-label="Record actions"]').find('archive-resource-button-stub').exists()).toBe(true);
@@ -372,6 +372,7 @@ describe('category and location note contexts', () => {
         mountPage();
         await flushPromises();
         const hoseRow = wrapper!.findAll('li').find((entry) => entry.text().includes('Hose'))!;
+        await hoseRow.get('button[aria-label^="More stock actions"]').trigger('click');
         await hoseRow.findAll('button').find((button) => button.text() === 'Restock')!.trigger('click');
         expect(wrapper!.get('dialog').attributes('aria-label')).toContain('Restock');
         const screwsRow = wrapper!.findAll('li').find((entry) => entry.text().includes('Screws'))!;
@@ -382,7 +383,7 @@ describe('category and location note contexts', () => {
         expect(wrapper!.findAll('dialog').some((dialog) => dialog.attributes('aria-label')?.includes('Restock'))).toBe(false);
     });
 
-    it('shows structured stock action validation errors', async () => {
+    it.each(['Use 1', 'Use quantity'])('shows structured validation errors for %s', async (action) => {
         route.name = 'location-detail';
         const validationError = new AxiosError('Validation failed');
         Object.defineProperty(validationError, 'response', { value: { data: { errors: [{ source: { pointer: '/data/quantity' }, detail: 'Use a smaller quantity.' }] } } });
@@ -390,9 +391,16 @@ describe('category and location note contexts', () => {
         mountPage();
         await flushPromises();
         const row = wrapper!.findAll('li').find((entry) => entry.text().includes('Hose'))!;
-        await row.findAll('button').find((button) => button.text() === 'Use 1')!.trigger('click');
+        if (action === 'Use quantity') {
+            await row.get('button[aria-label^="More stock actions"]').trigger('click');
+        }
+        await row.findAll('button').find(button => button.text() === action)!.trigger('click');
+        if (action === 'Use quantity') {
+            await wrapper!.get('dialog form').trigger('submit');
+        }
         await flushPromises();
 
+        expect(wrapper!.find('dialog').exists()).toBe(action === 'Use quantity');
         expect(wrapper!.get('[role="alert"]').text()).toContain('Use a smaller quantity.');
     });
 
@@ -403,6 +411,7 @@ describe('category and location note contexts', () => {
         mountPage();
         await flushPromises();
         const row = wrapper!.findAll('li').find((entry) => entry.text().includes('Hose'))!;
+        await row.get('button[aria-label^="More stock actions"]').trigger('click');
         await row.findAll('button').find((button) => button.text() === 'Restock')!.trigger('click');
         await wrapper!.get('#stock-action-quantity-level-1').setValue('2');
         await wrapper!.get('form').trigger('submit');

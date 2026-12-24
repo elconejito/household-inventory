@@ -49,6 +49,7 @@ describe('LocationStockActions', () => {
         await wrapper.findAll('button').find((button) => button.text() === 'Use 1')!.trigger('click');
         expect(wrapper.emitted('submit')?.[0]).toEqual(['level-bin', { movement_type: 'consumption', item_id: 'item-1', location_id: '22', quantity: 1 }]);
 
+        await wrapper.get('button[aria-label^="More stock actions"]').trigger('click');
         await wrapper.findAll('button').find((button) => button.text() === 'Restock')!.trigger('click');
         await wrapper.setProps({ activeAction: { levelId: 'level-bin', action: 'restock' } });
         await wrapper.get('#stock-action-quantity-level-bin').setValue('4');
@@ -59,9 +60,40 @@ describe('LocationStockActions', () => {
         queryClient.clear();
     });
 
+    it('limits usage to stock on hand and records multiple units as consumption', async () => {
+        const { wrapper, queryClient } = mountActions();
+        await wrapper.get('button[aria-haspopup="dialog"]').trigger('click');
+        await wrapper.findAll('button').find(button => button.text() === 'Use quantity')!.trigger('click');
+        expect(wrapper.emitted('activate')?.[0]).toEqual([level.id, 'consumption']);
+        await wrapper.setProps({ activeAction: { levelId: level.id, action: 'consumption' } });
+        const quantity = wrapper.get('input');
+        await quantity.setValue('7');
+        expect(wrapper.get('button[type="submit"]').attributes('disabled')).toBeDefined();
+        await quantity.setValue('5');
+        await wrapper.get('form').trigger('submit');
+        expect(wrapper.emitted('submit')?.[0]).toEqual([level.id, { movement_type: 'consumption', item_id: 'item-1', location_id: '22', quantity: 5 }]);
+        wrapper.unmount();
+        queryClient.clear();
+    });
+
+    it('keeps unavailable moves visible and checks other shelves only on demand', async () => {
+        const { wrapper, queryClient } = mountActions();
+        expect(http.get).not.toHaveBeenCalled();
+        await wrapper.setProps({ level: { ...level, quantity: 0 } });
+        expect(wrapper.findAll('button').map(button => button.text())).toEqual(['Use 1', '']);
+        await wrapper.get('button[aria-haspopup="dialog"]').trigger('click');
+        await flushPromises();
+        const disabled = (label: string) => wrapper.findAll('button').find(button => button.text() === label)!.attributes('disabled');
+        expect(disabled('Move out')).toBeDefined();
+        expect(disabled('Move in')).toBeUndefined();
+        expect(disabled('Use quantity')).toBeDefined();
+        wrapper.unmount();
+        queryClient.clear();
+    });
+
     it('offers active household destinations except the source and confirms move-out direction', async () => {
         const { wrapper, queryClient } = mountActions();
-        await wrapper.setProps({ activeAction: { levelId: 'level-bin', action: 'move-out' } });
+        await wrapper.setProps({ activeAction: { levelId: 'level-bin', action: 'transfer-out' } });
 
         const destination = wrapper.get('#move-out-destination-level-bin');
         expect(destination.findAll('option').map((option) => option.text())).toEqual(['Select a destination', 'House', 'House / Closet', 'House / Garage', 'House / Kitchen']);
@@ -82,7 +114,7 @@ describe('LocationStockActions', () => {
         const { wrapper, queryClient } = mountActions();
         expect(http.get).not.toHaveBeenCalled();
 
-        await wrapper.setProps({ activeAction: { levelId: 'level-bin', action: 'move-in' } });
+        await wrapper.setProps({ activeAction: { levelId: 'level-bin', action: 'transfer-in' } });
         await flushPromises();
 
         expect(http.get).toHaveBeenCalledWith('/items/item-1', { params: { include: 'categories,inventory_levels.location,active_alerts' } });
@@ -105,7 +137,7 @@ describe('LocationStockActions', () => {
 
     it('requires a valid quantity and submits the revised transfer destination', async () => {
         const { wrapper, queryClient } = mountActions();
-        await wrapper.setProps({ activeAction: { levelId: 'level-bin', action: 'move-out' } });
+        await wrapper.setProps({ activeAction: { levelId: 'level-bin', action: 'transfer-out' } });
         await wrapper.get('#move-out-destination-level-bin').setValue('30');
         await wrapper.get('#stock-action-quantity-level-bin').setValue('7');
 
@@ -122,10 +154,10 @@ describe('LocationStockActions', () => {
 
     it('offers an absolute shelf count, including zero, in the stock menu', async () => {
         const { wrapper, queryClient } = mountActions();
-        await wrapper.setProps({ activeAction: { levelId: level.id, action: 'menu' } });
-        await wrapper.findAll('button').find((button) => button.text().startsWith('Count on this shelf'))!.trigger('click');
-        expect(wrapper.emitted('activate')?.[0]).toEqual([level.id, 'count']);
-        await wrapper.setProps({ activeAction: { levelId: level.id, action: 'count' } });
+        await wrapper.get('button[aria-label^="More stock actions"]').trigger('click');
+        await wrapper.findAll('button').find((button) => button.text().startsWith('Set count'))!.trigger('click');
+        expect(wrapper.emitted('activate')?.[0]).toEqual([level.id, 'correction']);
+        await wrapper.setProps({ activeAction: { levelId: level.id, action: 'correction' } });
         expect((wrapper.get('button[type="submit"]').element as HTMLButtonElement).disabled).toBe(true);
         await wrapper.get('#stock-action-quantity-level-bin').setValue('0');
         await wrapper.get('form').trigger('submit');
@@ -136,7 +168,7 @@ describe('LocationStockActions', () => {
 
     it('shows location-choice loading and errors and emits a location retry request', async () => {
         const { wrapper, queryClient } = mountActions();
-        await wrapper.setProps({ activeAction: { levelId: 'level-bin', action: 'move-out' }, locationsLoading: true });
+        await wrapper.setProps({ activeAction: { levelId: 'level-bin', action: 'transfer-out' }, locationsLoading: true });
         expect(wrapper.get('[role="status"]').text()).toContain('Loading locations');
 
         await wrapper.setProps({ locationsLoading: false, locationsError: true });
@@ -150,7 +182,7 @@ describe('LocationStockActions', () => {
     it('retries loading move-in choices after item detail fails', async () => {
         vi.mocked(http.get).mockRejectedValueOnce(new Error('Offline')).mockResolvedValueOnce({ data: { data: itemDetail } } as never);
         const { wrapper, queryClient } = mountActions();
-        await wrapper.setProps({ activeAction: { levelId: 'level-bin', action: 'move-in' } });
+        await wrapper.setProps({ activeAction: { levelId: 'level-bin', action: 'transfer-in' } });
         await flushPromises();
 
         expect(wrapper.get('[role="alert"]').text()).toContain('Available stock could not be loaded');
@@ -164,7 +196,7 @@ describe('LocationStockActions', () => {
 
     it('explains when move-out has no destination and leaves save unavailable', async () => {
         const { wrapper, queryClient } = mountActions();
-        await wrapper.setProps({ locations: [locations[2]], activeAction: { levelId: 'level-bin', action: 'move-out' } });
+        await wrapper.setProps({ locations: [locations[2]], activeAction: { levelId: 'level-bin', action: 'transfer-out' } });
 
         expect(wrapper.text()).toContain('No other active locations are available.');
         expect(wrapper.find('#move-out-destination-level-bin').exists()).toBe(false);

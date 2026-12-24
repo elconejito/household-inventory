@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import StockActions, { type StockAction } from '../components/StockActions.vue';
 import FormModal from '../components/FormModal.vue';
 import ListPagination from '../components/ListPagination.vue';
 import NotesPanel from '../components/NotesPanel.vue';
@@ -16,7 +17,10 @@ const search = ref('');
 const debouncedSearch = ref('');
 const resultsPage = ref(1);
 const selectedItem = ref<InventoryItem | null>(null);
-const action = ref<'consume' | 'restock' | null>(null);
+const action = ref<StockAction | 'use-one' | null>(null);
+const destinationId = ref('');
+const moving = computed(() => action.value === 'transfer-out' || action.value === 'transfer-in');
+const using = computed(() => action.value === 'consumption' || action.value === 'use-one');
 const selectedLocationId = ref('');
 const quantity = ref('1');
 const confirmation = ref(false);
@@ -66,7 +70,7 @@ const locationOptions = computed(() => (locationsQuery.data.value ?? []).map((lo
     location,
     path: buildLocationPath(location, locationsQuery.data.value ?? []),
 })));
-const actionLocationOptions = computed(() => action.value === 'consume'
+const actionLocationOptions = computed(() => using.value || moving.value
     ? positiveLevels.value.map((level) => ({
         location: level.location,
         path: buildLocationPath(level.location, locationsQuery.data.value ?? []),
@@ -99,12 +103,17 @@ function totalFor(item: InventoryItem): number {
     return item.total_quantity ?? item.inventory_levels?.reduce((total, level) => total + level.quantity, 0) ?? 0;
 }
 
-function openAction(item: NonNullable<typeof selectedItem.value>, nextAction: 'consume' | 'restock'): void {
+function canTransfer(item: InventoryItem): boolean {
+    return Boolean(item.inventory_levels?.some(level => level.quantity > 0 && locationOptions.value.some(option => option.location.id !== level.location.id)));
+}
+
+function openAction(item: InventoryItem, nextAction: StockAction | 'use-one'): void {
     if (pending.value) return;
     selectedItem.value = item;
     action.value = nextAction;
     selectedLocationId.value = '';
-    quantity.value = '1';
+    destinationId.value = '';
+    quantity.value = nextAction === 'correction' ? '' : '1';
     confirmation.value = false;
     actionError.value = '';
     success.value = '';
@@ -117,23 +126,44 @@ function cancelAction(): void {
     actionError.value = '';
 }
 
-function chosenLocation(): string {
-    return locationOptions.value.find(({ location }) => location.id === selectedLocationId.value)?.path ?? 'the selected location';
-}
+const sourceQuantity = computed(() => positiveLevels.value.find(level => level.location.id === selectedLocationId.value)?.quantity);
+const selectedPath = computed(() => locationOptions.value.find(option => option.location.id === selectedLocationId.value)?.path ?? 'the selected location');
+const movementSummary = computed(() => {
+    const location = selectedPath.value;
+    const amount = `${quantity.value} ${unitFor(Number(quantity.value))}`;
+    if (moving.value) {
+        const destination = locationOptions.value.find(option => option.location.id === destinationId.value)?.path;
+        return destination ? `Move ${amount} from ${location} to ${destination}.` : '';
+    }
+    if (using.value) return `Use ${amount} from ${location}.`;
+    if (action.value === 'correction') return `Set count at ${location} to ${amount}.`;
+    return `Restock ${amount} at ${location}.`;
+});
 
 async function submitMovement(): Promise<void> {
     if (pending.value) return;
     actionError.value = '';
     const item = selectedItem.value;
     if (!item || !action.value || !selectedLocationId.value || !confirmation.value) return;
+    const amount = Number(quantity.value);
+    if ((using.value || moving.value) && amount > (sourceQuantity.value ?? 0)) return;
+    if (moving.value && (!destinationId.value || destinationId.value === selectedLocationId.value)) return;
+    const location = { item_id: item.id, location_id: selectedLocationId.value };
     try {
-        await movementMutation.mutateAsync({
-            movement_type: action.value === 'consume' ? 'consumption' : 'restock',
-            item_id: item.id,
-            location_id: selectedLocationId.value,
-            quantity: Number(quantity.value),
-        });
-        success.value = action.value === 'consume' ? `Used 1 ${unitFor(1)} from ${chosenLocation()}.` : `Restocked ${quantity.value} ${unitFor(Number(quantity.value))} at ${chosenLocation()}.`;
+        if (moving.value) {
+            await movementMutation.mutateAsync({ movement_type: 'transfer', item_id: item.id, source_location_id: selectedLocationId.value, destination_location_id: destinationId.value, quantity: amount });
+        } else if (action.value === 'correction') {
+            await movementMutation.mutateAsync({ ...location, movement_type: 'correction', observed_quantity: amount });
+        } else {
+            await movementMutation.mutateAsync({ ...location, movement_type: using.value ? 'consumption' : 'restock', quantity: amount });
+        }
+        if (using.value) {
+            success.value = `Used ${amount} ${unitFor(amount)} from ${selectedPath.value}.`;
+        } else if (action.value === 'restock') {
+            success.value = `Restocked ${amount} ${unitFor(amount)} at ${selectedPath.value}.`;
+        } else {
+            success.value = 'Stock updated.';
+        }
         cancelAction();
     } catch (error) {
         const parsedErrors = parseApiErrors(error);
@@ -300,57 +330,24 @@ function toggleAlertNotes(id: string, event: Event): void {
                             {{ item.name }}
                         </RouterLink>
                         <p class="mt-1 text-sm text-ink-muted">
+                            <span v-if="itemAlertQuery.data.value?.has(item.id)" class="mr-2 text-sage-dark">Buy soon · active</span>
                             {{ totalFor(item) }} {{ totalFor(item) === 1 ? item.counting_unit : item.counting_unit_plural ?? item.counting_unit }}
                         </p>
                         <p class="mt-1 text-xs leading-5 text-ink-muted">
                             {{ item.inventory_levels?.filter((level) => level.quantity > 0).map((level) => `${buildLocationPath(level.location, locationsQuery.data.value ?? [])} ${level.quantity}`).join(' · ') || 'No stock recorded' }}
                         </p>
                     </div>
-                    <div class="flex flex-wrap gap-2">
-                        <button
-                            type="button"
-                            :disabled="pending || !(item.inventory_levels ?? []).some((level) => level.quantity > 0)"
-                            class="min-h-10 rounded-md border border-line px-3 text-sm font-medium disabled:opacity-50"
-                            @click="openAction(item, 'consume')"
-                        >
-                            Consume 1
+                    <StockActions
+                        :name="item.name" :busy="pending" :can-use="totalFor(item) > 0"
+                        :can-move-out="canTransfer(item)" :can-move-in="canTransfer(item)"
+                        @use-one="openAction(item, 'use-one')" @select="openAction(item, $event)"
+                        v-slot="{ close }"
+                    >
+                        <button type="button" :disabled="itemAlertQuery.isPending.value || itemAlertQuery.isError.value" @click="close(); toggleBuySoon(item)">
+                            {{ itemAlertQuery.data.value?.has(item.id) ? 'Resolve' : 'Buy soon' }}
                         </button>
-                        <button
-                            type="button"
-                            :disabled="pending"
-                            class="min-h-10 rounded-md border border-line px-3 text-sm font-medium"
-                            @click="openAction(item, 'restock')"
-                        >
-                            Restock
-                        </button>
-                        <button
-                            v-if="!itemAlertQuery.data.value?.has(item.id)"
-                            type="button"
-                            :disabled="pending || itemAlertQuery.isPending.value || itemAlertQuery.isError.value"
-                            class="min-h-10 rounded-md border border-line px-3 text-sm font-medium text-sage-dark disabled:opacity-50"
-                            @click="toggleBuySoon(item)"
-                        >
-                            Buy soon
-                        </button>
-                        <span v-else class="inline-flex min-h-10 items-center rounded-md bg-sage-soft px-3 text-sm font-medium text-sage-dark">
-                            Buy soon · active
-                        </span>
-                        <button
-                            v-if="itemAlertQuery.data.value?.has(item.id)"
-                            type="button"
-                            :disabled="pending"
-                            class="min-h-10 rounded-md border border-line px-3 text-sm font-medium disabled:opacity-50"
-                            @click="toggleBuySoon(item)"
-                        >
-                            Resolve
-                        </button>
-                        <RouterLink
-                            :to="{ name: 'inventory-item', params: { item: item.id } }"
-                            class="inline-flex min-h-10 items-center rounded-md px-3 text-sm font-medium text-sage-dark hover:bg-sage-soft"
-                        >
-                            View
-                        </RouterLink>
-                    </div>
+                        <RouterLink :to="{ name: 'inventory-item', params: { item: item.id } }">Open item</RouterLink>
+                    </StockActions>
                     <p v-if="itemAlertQuery.isError.value" class="text-sm text-rose-700 sm:col-span-2" role="alert">
                         Buy soon status could not be checked.
                         <button type="button" class="underline" @click="itemAlertQuery.refetch()">Retry status</button>
@@ -367,7 +364,7 @@ function toggleAlertNotes(id: string, event: Event): void {
                     <div>
                         <p class="eyebrow">{{ selectedItem.name }}</p>
                         <h2 id="quick-action-title" class="mt-1 text-lg font-semibold text-ink">
-                            {{ action === 'consume' ? 'Consume stock' : 'Restock' }}
+                            {{ using ? 'Use stock' : moving ? 'Transfer stock' : action === 'correction' ? 'Set count' : 'Restock' }}
                         </h2>
                     </div>
                     <button type="button" :disabled="pending" class="text-sm text-ink-muted underline" @click="cancelAction">
@@ -377,29 +374,36 @@ function toggleAlertNotes(id: string, event: Event): void {
                 <p v-if="actionError" class="mt-4 text-sm text-rose-700" role="alert">{{ actionError }}</p>
                 <form class="mt-4 grid gap-4 sm:grid-cols-2" @submit.prevent="submitMovement">
                     <div class="grid gap-2">
-                        <label for="dashboard-location" class="text-sm font-medium text-ink">Location</label>
+                        <label for="dashboard-location" class="text-sm font-medium text-ink">{{ moving ? 'Move from' : 'Location' }}</label>
                         <select id="dashboard-location" v-model="selectedLocationId" required class="min-h-11 rounded-md border border-line bg-white px-3 text-ink">
                             <option value="" disabled>Choose a location</option>
-                            <option v-for="option in actionLocationOptions" :key="option.location.id" :value="option.location.id">
+                            <option v-for="option in actionLocationOptions" :key="option.location.id" :value="option.location.id" :disabled="moving && option.location.id === destinationId">
                                 {{ option.path }}{{ option.quantity !== null ? ` (${option.quantity} available)` : '' }}
                             </option>
                         </select>
                     </div>
-                    <div v-if="action === 'restock'" class="grid gap-2">
+                    <div v-if="moving" class="grid gap-2" :class="{ 'order-first': action === 'transfer-in' }">
+                        <label for="dashboard-destination" class="text-sm font-medium">Move to</label>
+                        <select id="dashboard-destination" v-model="destinationId" required class="min-h-11 rounded-md border border-line bg-white px-3 text-ink">
+                            <option value="" disabled>Choose a destination</option>
+                            <option v-for="option in locationOptions" :key="option.location.id" :value="option.location.id" :disabled="option.location.id === selectedLocationId || !positiveLevels.some(level => level.location.id !== option.location.id)">{{ option.path }}</option>
+                        </select>
+                    </div>
+                    <div v-if="action !== 'use-one'" class="grid gap-2">
                         <label for="dashboard-quantity" class="text-sm font-medium text-ink">
-                            Quantity ({{ selectedItem.counting_unit_plural ?? selectedItem.counting_unit }})
+                            {{ action === 'correction' ? 'New total on hand' : 'Quantity' }} ({{ selectedItem.counting_unit_plural ?? selectedItem.counting_unit }})
                         </label>
-                        <input id="dashboard-quantity" v-model="quantity" type="number" min="1" step="1" required class="min-h-11 rounded-md border border-line px-3">
+                        <input id="dashboard-quantity" v-model="quantity" type="number" :min="action === 'correction' ? 0 : 1" :max="using || moving ? sourceQuantity : 4294967295" step="1" required class="min-h-11 rounded-md border border-line px-3">
                     </div>
                     <div class="space-y-3 sm:col-span-2">
                         <p v-if="selectedLocationId" class="text-sm text-ink-muted" role="status">
-                            {{ action === 'consume' ? `Consume 1 ${selectedItem.counting_unit} from ${chosenLocation()}.` : `Restock ${quantity} ${selectedItem.counting_unit_plural ?? selectedItem.counting_unit} at ${chosenLocation()}.` }}
+                            {{ movementSummary }}
                         </p>
                         <label class="flex items-start gap-3 text-sm text-ink">
                             <input v-model="confirmation" type="checkbox" class="mt-1 size-4 accent-[var(--color-sage)]">
                             <span>Confirm this stock change at the selected location.</span>
                         </label>
-                        <button type="submit" :disabled="pending || !selectedLocationId || !confirmation" class="min-h-11 rounded-md bg-sage px-4 text-sm font-semibold text-white disabled:opacity-50">{{ pending ? 'Saving…' : 'Save stock change' }}</button>
+                        <button type="submit" :disabled="pending || !selectedLocationId || (moving && !destinationId) || !confirmation" class="min-h-11 rounded-md bg-sage px-4 text-sm font-semibold text-white disabled:opacity-50">{{ pending ? 'Saving…' : 'Save stock change' }}</button>
                     </div>
                 </form>
                 <p v-if="locationsQuery.isError.value" class="mt-3 text-sm text-rose-700" role="alert">
