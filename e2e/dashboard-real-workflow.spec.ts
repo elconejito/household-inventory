@@ -59,9 +59,9 @@ test('finds stock and manages independent automatic and buy-soon attention state
 
     await page.locator('.dashboard-workflows > summary').click();
     await page.getByRole('searchbox', { name: 'Find an item', exact: true }).fill('Dashboard tissue');
-    const result = page.getByRole('listitem').filter({ has: page.getByRole('link', { name: itemName, exact: true }) }).filter({ has: page.getByRole('button', { name: 'Consume 1', exact: true }) });
+    const result = page.getByRole('listitem').filter({ has: page.getByRole('link', { name: itemName, exact: true }) }).filter({ has: page.getByRole('button', { name: 'Use 1', exact: true }) });
     await expect(result).toContainText('6 packs');
-    await result.getByRole('button', { name: 'Consume 1', exact: true }).click();
+    await result.getByRole('button', { name: 'Use 1', exact: true }).click();
     const locationPicker = page.getByLabel('Location', { exact: true });
     await expect(locationPicker.locator('option').filter({ hasText: 'Basement / Pantry' })).toHaveCount(0);
     await locationPicker.selectOption(basement.id);
@@ -70,11 +70,13 @@ test('finds stock and manages independent automatic and buy-soon attention state
     await expect(page.locator('section[aria-labelledby="quick-action-title"]')).toBeHidden();
     await expect(result).toContainText('5 packs');
 
-    await result.getByRole('button', { name: 'Buy soon', exact: true }).click();
+    await result.getByRole('button', { name: /^More stock actions/ }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Buy soon', exact: true }).click();
     await expect(manualGroup).toContainText(itemName);
     await expect(result.getByRole('button', { name: 'Buy soon', exact: true })).toHaveCount(0);
 
-    await result.getByRole('button', { name: 'Restock', exact: true }).click();
+    await result.getByRole('button', { name: /^More stock actions/ }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Restock', exact: true }).click();
     await page.getByLabel('Location', { exact: true }).selectOption(pantry.id);
     await page.getByRole('spinbutton', { name: /Quantity/ }).fill('4');
     await page.getByLabel('Confirm this stock change at the selected location.').check();
@@ -87,7 +89,9 @@ test('finds stock and manages independent automatic and buy-soon attention state
     await page.screenshot({ path: testInfo.outputPath('dashboard-desktop.png'), fullPage: true });
     await page.setViewportSize({ width: 390, height: 844 });
     await page.screenshot({ path: testInfo.outputPath('dashboard-mobile.png'), fullPage: true });
-    await result.getByRole('button', { name: 'Resolve', exact: true }).click();
+    await result.getByRole('button', { name: /^More stock actions/ }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Resolve', exact: true }).click();
     await expect(manualGroup).not.toContainText(itemName);
-    await expect(result.getByRole('button', { name: 'Buy soon', exact: true })).toBeVisible();
+    await result.getByRole('button', { name: /^More stock actions/ }).click();
+    await expect(page.getByRole('dialog').getByRole('button', { name: 'Buy soon', exact: true })).toBeVisible();
 });

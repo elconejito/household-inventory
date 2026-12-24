@@ -56,7 +56,7 @@ describe('item stock detail', () => {
     }
 
     async function openRowAction(row: ReturnType<NonNullable<typeof wrapper>['findAll']>[number], label: string): Promise<void> {
-        await row.find('summary[aria-label^="More stock actions"]').trigger('click');
+        await row.find('button[aria-label^="More stock actions"]').trigger('click');
         await row.findAll('button').find((button) => button.text() === label)!.trigger('click');
     }
 
@@ -70,12 +70,12 @@ describe('item stock detail', () => {
         await flushPromises();
     }
 
-    it('omits one-tap consumption at zero stock and offers transfer in from positive locations', async () => {
+    it('disables one-tap consumption at zero stock and offers transfer in from positive locations', async () => {
         mountPage();
         await flushPromises();
 
         const pantry = wrapper!.findAll('li').find((row) => row.text().includes('Pantry'))!;
-        expect(pantry.text()).not.toContain('Use 1');
+        expect(pantry.findAll('button').find(button => button.text() === 'Use 1')!.attributes('disabled')).toBeDefined();
         await openRowAction(pantry, 'Move in');
         expect(wrapper!.find('#transfer-location').exists()).toBe(true);
         expect(wrapper!.get('#transfer-location').text()).toContain('Closet (5 available)');
@@ -494,7 +494,7 @@ describe('item stock detail', () => {
         mountPage();
         await flushPromises();
         const pantry = wrapper!.findAll('li').find((row) => row.text().includes('Pantry'))!;
-        await openRowAction(pantry, 'Correct');
+        await openRowAction(pantry, 'Set count');
         await wrapper!.get('#observed-quantity').setValue('4');
         await wrapper!.get('input[type="checkbox"]').setValue(true);
         await actionForm().trigger('submit');
@@ -549,6 +549,20 @@ describe('item stock detail', () => {
         expect(http.patch).toHaveBeenCalledWith('/inventory-levels/9', { data: { alert_threshold: 2 } });
     });
 
+    it('uses several units as consumption and disables Move in without another source', async () => {
+        mountPage();
+        await flushPromises();
+        const closet = wrapper!.findAll('li').find(row => row.text().includes('Closet'))!;
+        await closet.get('button[aria-haspopup="dialog"]').trigger('click');
+        expect(closet.findAll('button').find(button => button.text() === 'Move in')!.attributes('disabled')).toBeDefined();
+        await closet.findAll('button').find(button => button.text() === 'Use quantity')!.trigger('click');
+        await wrapper!.get('#stock-quantity').setValue('5');
+        await wrapper!.get('input[type="checkbox"]').setValue(true);
+        await actionForm().trigger('submit');
+        await flushPromises();
+        expect(http.post).toHaveBeenCalledWith('/inventory-movements', { data: { movement_type: 'consumption', item_id: '7', location_id: '3', quantity: 5 } });
+    });
+
     it('records Use 1 immediately without opening a confirmation form', async () => {
         mountPage();
         await flushPromises();
@@ -600,9 +614,9 @@ describe('item stock detail', () => {
 
         expect(useOneButton.attributes('disabled')).toBeDefined();
         const pantry = wrapper!.findAll('li').find((row) => row.text().includes('Pantry'))!;
-        const restockButton = pantry.findAll('button').find((button) => button.text() === 'Restock')!;
-        expect(restockButton.attributes('disabled')).toBeDefined();
-        await restockButton.trigger('click');
+        const menuButton = pantry.get('button[aria-haspopup="dialog"]');
+        expect(menuButton.attributes('disabled')).toBeDefined();
+        await menuButton.trigger('click');
 
         expect(wrapper!.findAll('form').some((form) => form.find('input[type="checkbox"]').exists())).toBe(false);
         expect(http.post).toHaveBeenCalledTimes(1);

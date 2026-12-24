@@ -39,7 +39,8 @@ async function setUpAndRestock(page: Page, locationId: string, itemId: string, q
     await setup.getByRole('button', { name: 'Add stock location', exact: true }).click();
     await expect(setup).not.toBeVisible();
     const row = page.getByRole('region', { name: 'Stock by location', exact: true }).getByRole('listitem').filter({ has: page.locator(`a[href="/locations/${locationId}"]`) });
-    await row.getByRole('button', { name: 'Restock', exact: true }).click();
+    await row.getByRole('button', { name: /^More stock actions/ }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Restock', exact: true }).click();
     const action = page.getByRole('dialog', { name: 'Change stock', exact: true });
     await action.getByLabel(/Quantity/).fill(String(quantity));
     await action.getByLabel('I’ve checked this direction and quantity.').check();
@@ -167,7 +168,8 @@ test('creates and edits a catalog, assigns equal categories, and distinguishes p
     await expect(binStock).toContainText('2 hoses');
     await page.getByRole('dialog', { name: 'Transfer saved', exact: true }).getByRole('button', { name: 'Done', exact: true }).click();
 
-    await binStock.getByRole('button', { name: 'Restock', exact: true }).click();
+    await binStock.getByRole('button', { name: /^More stock actions/ }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Restock', exact: true }).click();
     const restockAction = page.getByRole('dialog', { name: /Restock/ });
     await restockAction.getByLabel('Quantity to add', { exact: true }).fill('2');
     await restockAction.getByRole('button', { name: /Add 2/ }).click();

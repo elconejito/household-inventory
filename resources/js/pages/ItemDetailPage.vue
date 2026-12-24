@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import StockActions, { type StockAction } from '../components/StockActions.vue';
 import FormModal from '../components/FormModal.vue';
 import axios from 'axios';
 import { computed, onUnmounted, ref, watch } from 'vue';
@@ -18,7 +19,7 @@ import StockStatusBadge from '../components/StockStatusBadge.vue';
 import PaginatedList from '../components/PaginatedList.vue';
 import { getStockLevelIndicators } from '../lib/stock-indicators';
 
-type Action = 'restock' | 'transfer-out' | 'transfer-in' | 'correction' | 'disposal' | 'threshold';
+type Action = StockAction | 'threshold';
 const route = useRoute();
 const router = useRouter();
 const itemId = computed(() => String(route.params.item));
@@ -180,11 +181,6 @@ function startAction(action: Action, level: InventoryLevel | null = null): void 
     errors.value = { fields: {}, form: '' };
     actionError.value = '';
     success.value = '';
-}
-
-function startRowAction(event: MouseEvent, action: Action, level: InventoryLevel): void {
-    (event.currentTarget as HTMLElement).closest('details')?.removeAttribute('open');
-    startAction(action, level);
 }
 
 function startLocationSetup(): void {
@@ -400,7 +396,7 @@ function confirmationText(): string {
     if (action === 'transfer-out') return `Move ${quantity.value} ${unitFor(Number(quantity.value))} from ${current ? locationPath(current.location) : 'this location'} to ${target}.`;
     if (action === 'transfer-in') return `Move ${quantity.value} ${unitFor(Number(quantity.value))} from ${target} to ${current ? locationPath(current.location) : 'this location'}.`;
     if (action === 'correction') return `Set stock at ${current ? locationPath(current.location) : 'this location'} to ${observedQuantity.value}.`;
-    if (action === 'disposal') return `Dispose of ${quantity.value} ${unitFor(Number(quantity.value))} at ${current ? locationPath(current.location) : 'this location'}.`;
+    if (action === 'consumption') return `Use ${quantity.value} ${unitFor(Number(quantity.value))} at ${current ? locationPath(current.location) : 'this location'}.`;
     return `Restock ${quantity.value} ${unitFor(Number(quantity.value))} at ${current ? locationPath(current.location) : 'this location'}.`;
 }
 
@@ -578,20 +574,17 @@ async function toggleBuySoon(): Promise<void> {
                     <ul class="divide-y divide-line">
                             <li v-for="level in rows" :key="level.id" class="grid gap-3 px-5 py-4 xl:grid-cols-[minmax(0,1fr)_auto] xl:items-center sm:px-6">
                             <div><h3 class="font-semibold text-ink"><template v-for="(part, index) in locationTrail(level.location)" :key="part.id"><span v-if="index" class="px-1 text-ink-muted"> / </span><RouterLink :to="{ name: 'location-detail', params: { location: part.id } }" class="hover:underline">{{ part.name }}</RouterLink></template></h3><p class="mt-1 text-sm text-ink-muted">{{ level.quantity }} {{ unitFor(level.quantity) }}<span v-if="level.alert_threshold !== null"> · alert at {{ level.alert_threshold }}</span></p><div class="mt-2 flex flex-wrap gap-1.5" aria-label="Stock level status"><StockStatusBadge v-for="indicator in getStockLevelIndicators(level)" :key="indicator.label" :label="indicator.label" :tone="indicator.tone" /></div></div>
-                            <div class="flex flex-wrap items-center gap-2">
-                                <button v-if="level.quantity > 0" type="button" :disabled="pending" class="min-h-9 rounded-md border border-line px-3 text-sm font-medium hover:bg-surface-soft disabled:cursor-wait disabled:opacity-60" @click="quickConsume(level)">{{ movementMutation.isPending.value ? 'Saving…' : 'Use 1' }}</button>
-                                <button type="button" :disabled="pending" class="min-h-9 rounded-md border border-line px-3 text-sm font-medium hover:bg-surface-soft disabled:cursor-wait disabled:opacity-60" @click="startAction('restock', level)">Restock</button>
-                                <details class="relative">
-                                    <summary :aria-label="`More stock actions for ${itemQuery.data.value.name} at ${locationPath(level.location)}`" class="flex min-h-9 cursor-pointer list-none items-center rounded-md border border-line px-3 text-sm font-medium text-sage-dark hover:bg-surface-soft">More</summary>
-                                    <div class="absolute right-0 z-10 mt-1 grid min-w-44 rounded-md border border-line bg-white p-1 shadow-card">
-                                        <button v-if="level.quantity > 0" type="button" class="rounded px-3 py-2 text-left text-sm hover:bg-surface-soft" @click="startRowAction($event, 'transfer-out', level)">Move out</button>
-                                        <button v-if="hasPositiveSource(level)" type="button" class="rounded px-3 py-2 text-left text-sm hover:bg-surface-soft" @click="startRowAction($event, 'transfer-in', level)">Move in</button>
-                                        <button type="button" class="rounded px-3 py-2 text-left text-sm hover:bg-surface-soft" @click="startRowAction($event, 'correction', level)">Correct</button>
-                                        <button type="button" class="rounded px-3 py-2 text-left text-sm text-rose-700 hover:bg-rose-50" @click="startRowAction($event, 'disposal', level)">Dispose</button>
-                                        <button type="button" class="rounded px-3 py-2 text-left text-sm hover:bg-surface-soft" @click="startRowAction($event, 'threshold', level)">Threshold</button>
-                                    </div>
-                                </details>
-                            </div>
+                            <StockActions
+                                :name="itemQuery.data.value.name" :location="locationPath(level.location)"
+                                :description="`${level.quantity} ${unitFor(level.quantity)} · ${locationPath(level.location)}`"
+                                :busy="pending" :can-use="level.quantity > 0"
+                                :can-move-out="level.quantity > 0 && locationOptions.some(({ location }) => location.id !== level.location.id)"
+                                :can-move-in="hasPositiveSource(level)"
+                                @use-one="quickConsume(level)" @select="startAction($event, level)"
+                                v-slot="{ close }"
+                            >
+                                <button type="button" @click="close(); startAction('threshold', level)">Threshold</button>
+                            </StockActions>
                         </li>
                     </ul>
                     </PaginatedList>
@@ -657,12 +650,12 @@ async function toggleBuySoon(): Promise<void> {
 
             <FormModal v-if="activeAction" label="Change stock" :busy="pending" @close="cancelAction">
                 <section class="rounded-panel border border-line bg-white p-5 shadow-card sm:p-6" aria-labelledby="action-title">
-                    <div class="flex items-start justify-between gap-3"><div><p class="eyebrow">Stock change</p><h2 id="action-title" class="mt-1 text-xl font-semibold text-ink">{{ activeAction === 'threshold' ? 'Edit low stock threshold' : activeAction === 'correction' ? 'Correct stock count' : activeAction === 'disposal' ? 'Record disposal' : activeAction === 'transfer-in' || activeAction === 'transfer-out' ? 'Transfer stock' : 'Restock' }}</h2></div><button type="button" :disabled="pending" class="text-sm text-ink-muted underline disabled:cursor-wait disabled:opacity-60" @click="cancelAction">Cancel</button></div>
+                    <div class="flex items-start justify-between gap-3"><div><p class="eyebrow">Stock change</p><h2 id="action-title" class="mt-1 text-xl font-semibold text-ink">{{ activeAction === 'threshold' ? 'Edit low stock threshold' : activeAction === 'correction' ? 'Set count' : activeAction === 'consumption' ? 'Use quantity' : activeAction === 'transfer-in' || activeAction === 'transfer-out' ? 'Transfer stock' : 'Restock' }}</h2></div><button type="button" :disabled="pending" class="text-sm text-ink-muted underline disabled:cursor-wait disabled:opacity-60" @click="cancelAction">Cancel</button></div>
                     <div v-if="errors.form" class="mt-4 rounded-md border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800" role="alert">{{ errors.form }}</div>
                     <div v-if="Object.keys(errors.fields).length" class="mt-4 rounded-md border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800" role="alert"><p v-for="(message, field) in errors.fields" :key="field">{{ message }}</p></div>
                     <form class="mt-5 grid gap-4 sm:grid-cols-2" @submit.prevent="submitAction">
                         <div v-if="activeAction === 'threshold'" class="grid gap-2 sm:col-span-2"><label for="stock-threshold" class="text-sm font-medium text-ink">Alert when quantity falls to <span class="text-ink-muted">(leave blank to disable)</span></label><input id="stock-threshold" v-model="threshold" type="number" min="0" step="1" class="min-h-11 rounded-md border border-line px-3 text-ink focus:border-sage focus:outline-none focus:ring-2 focus:ring-sage/20"></div>
-                        <div v-else-if="activeAction === 'correction'" class="grid gap-2"><label for="observed-quantity" class="text-sm font-medium text-ink">Observed quantity</label><input id="observed-quantity" v-model="observedQuantity" type="number" min="0" step="1" required class="min-h-11 rounded-md border border-line px-3 text-ink focus:border-sage focus:outline-none focus:ring-2 focus:ring-sage/20"></div>
+                        <div v-else-if="activeAction === 'correction'" class="grid gap-2"><label for="observed-quantity" class="text-sm font-medium text-ink">New total on hand</label><input id="observed-quantity" v-model="observedQuantity" type="number" min="0" step="1" required class="min-h-11 rounded-md border border-line px-3 text-ink focus:border-sage focus:outline-none focus:ring-2 focus:ring-sage/20"></div>
                         <template v-else-if="activeAction === 'restock' && !selectedLevel">
                             <p v-if="locationsQuery.isSuccess.value && locationOptions.length === 0" class="text-sm text-ink-muted sm:col-span-2" role="status">Add a location before recording this restock.</p>
                             <div class="grid gap-2"><label for="new-level-location" class="text-sm font-medium text-ink">Location</label><select id="new-level-location" v-model="targetLocationId" required class="min-h-11 rounded-md border border-line bg-white px-3 text-ink"><option value="" disabled>Select a location</option><option v-for="option in locationOptions" :key="option.location.id" :value="option.location.id">{{ option.path }}</option></select></div>
@@ -670,7 +663,7 @@ async function toggleBuySoon(): Promise<void> {
                         </template>
                         <template v-else>
                             <div v-if="activeAction === 'transfer-in' || activeAction === 'transfer-out'" class="grid gap-2"><label for="transfer-location" class="text-sm font-medium text-ink">{{ activeAction === 'transfer-out' ? 'Move to' : 'Move from' }}</label><select id="transfer-location" v-model="targetLocationId" required class="min-h-11 rounded-md border border-line bg-white px-3 text-ink"><option value="" disabled>Select a location</option><option v-for="option in (activeAction === 'transfer-in' ? positiveLevels.map((level) => ({ location: level.location, path: locationPath(level.location) })) : otherLocations)" :key="option.location.id" :value="option.location.id">{{ option.path }}{{ activeAction === 'transfer-in' ? ` (${positiveLevels.find((level) => level.location.id === option.location.id)?.quantity} available)` : '' }}</option></select></div>
-                            <div class="grid gap-2"><label for="stock-quantity" class="text-sm font-medium text-ink">Quantity <span>({{ unitFor(2) }})</span></label><input id="stock-quantity" v-model="quantity" type="number" min="1" step="1" required :max="activeAction === 'transfer-in' ? positiveLevels.find((level) => level.location.id === targetLocationId)?.quantity : activeAction === 'transfer-out' || activeAction === 'disposal' ? selectedLevel?.quantity : undefined" class="min-h-11 rounded-md border border-line px-3 text-ink focus:border-sage focus:outline-none focus:ring-2 focus:ring-sage/20"></div>
+                            <div class="grid gap-2"><label for="stock-quantity" class="text-sm font-medium text-ink">Quantity <span>({{ unitFor(2) }})</span></label><input id="stock-quantity" v-model="quantity" type="number" min="1" step="1" required :max="activeAction === 'transfer-in' ? positiveLevels.find((level) => level.location.id === targetLocationId)?.quantity : activeAction === 'transfer-out' || activeAction === 'consumption' ? selectedLevel?.quantity : undefined" class="min-h-11 rounded-md border border-line px-3 text-ink focus:border-sage focus:outline-none focus:ring-2 focus:ring-sage/20"></div>
                         </template>
                         <div v-if="activeAction !== 'threshold'" class="grid gap-2 rounded-md bg-sage-soft px-3 py-3 sm:col-span-2"><p class="text-sm font-medium text-sage-dark">{{ confirmationText() }}</p><label class="flex items-start gap-2 text-sm text-ink"><input v-model="confirmation" type="checkbox" class="mt-1 accent-sage"><span>I’ve checked this direction and quantity.</span></label></div>
                         <div class="flex flex-wrap gap-3 sm:col-span-2"><button type="submit" :disabled="pending || (activeAction === 'restock' && !selectedLevel && !canSaveNewRestock)" class="min-h-11 rounded-md bg-sage px-4 text-sm font-semibold text-white hover:bg-sage-dark disabled:opacity-60">{{ pending ? 'Saving…' : 'Save change' }}</button><button v-if="activeAction === 'restock' && !selectedLevel" type="button" class="min-h-11 rounded-md border border-line px-4 text-sm font-medium" @click="showCreateLocation = true">Create a location</button></div>

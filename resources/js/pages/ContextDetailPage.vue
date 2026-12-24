@@ -320,7 +320,7 @@ function beginStockAction(levelId: string, action: LocationStockAction): void {
 
 async function saveStockAction(levelId: string, data: Record<string, string | number>): Promise<void> {
     if (stockMovementMutation.isPending.value) return;
-    const isQuickUse = data.movement_type === 'consumption' && data.quantity === 1;
+    const isQuickUse = data.movement_type === 'consumption' && data.quantity === 1 && activeStockAction.value?.action !== 'consumption';
     if (isQuickUse) {
         activeStockAction.value = null;
         stockActionErrors.value = { fields: {}, form: '' };

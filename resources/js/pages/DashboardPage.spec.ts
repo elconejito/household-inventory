@@ -80,6 +80,30 @@ describe('dashboard finder and attention', () => {
         expect(wrapper!.text()).toContain('Tea');
     });
 
+    it.each([
+        ['Use quantity', '3', { movement_type: 'consumption', location_id: '2', quantity: 3 }],
+        ['Set count', '0', { movement_type: 'correction', location_id: '2', observed_quantity: 0 }],
+        ['Move in', '2', { movement_type: 'transfer', source_location_id: '2', destination_location_id: '3', quantity: 2 }],
+        ['Move out', '2', { movement_type: 'transfer', source_location_id: '2', destination_location_id: '3', quantity: 2 }],
+    ] as const)('records %s from the search result menu', async (label, quantity, payload) => {
+        vi.useFakeTimers();
+        mountPage();
+        await wrapper!.get('#dashboard-search').setValue('Tea');
+        await vi.advanceTimersByTimeAsync(300);
+        await flushPromises();
+        await wrapper!.get('button[aria-label^="More stock actions"]').trigger('click');
+        await wrapper!.findAll('button').find(button => button.text() === label)!.trigger('click');
+        await wrapper!.get('#dashboard-location').setValue('2');
+        if (payload.movement_type === 'transfer') {
+            await wrapper!.get('#dashboard-destination').setValue('3');
+        }
+        await wrapper!.get('#dashboard-quantity').setValue(quantity);
+        await wrapper!.get('input[type="checkbox"]').setValue(true);
+        await wrapper!.get('section[aria-labelledby="quick-action-title"] form').trigger('submit');
+        await flushPromises();
+        expect(http.post).toHaveBeenCalledWith('/inventory-movements', { data: { item_id: '42', ...payload } });
+    });
+
     it('offers consume only from positive locations and records Buy soon creation', async () => {
         vi.useFakeTimers();
         mountPage();
@@ -87,7 +111,7 @@ describe('dashboard finder and attention', () => {
         await vi.advanceTimersByTimeAsync(300);
         await flushPromises();
 
-        await wrapper!.findAll('button').find((button) => button.text() === 'Consume 1')!.trigger('click');
+        await wrapper!.findAll('button').find((button) => button.text() === 'Use 1')!.trigger('click');
         await flushPromises();
         expect(wrapper!.get('#dashboard-location').text()).toContain('Pantry (4 available)');
         expect(wrapper!.get('#dashboard-location').text()).not.toContain('Closet');
@@ -97,10 +121,12 @@ describe('dashboard finder and attention', () => {
         await flushPromises();
         expect(http.post).toHaveBeenCalledWith('/inventory-movements', { data: { movement_type: 'consumption', item_id: '42', location_id: '2', quantity: 1 } });
 
+        await wrapper!.get('button[aria-label^="More stock actions"]').trigger('click');
         await wrapper!.findAll('button').find((button) => button.text() === 'Buy soon')!.trigger('click');
         await flushPromises();
         expect(http.post).toHaveBeenCalledWith('/inventory-alerts', { data: { item_id: '42', alert_type: 'buy_soon' } });
 
+        await wrapper!.get('button[aria-label^="More stock actions"]').trigger('click');
         await wrapper!.findAll('button').find((button) => button.text() === 'Restock')!.trigger('click');
         await wrapper!.get('#dashboard-location').setValue('3');
         await wrapper!.get('#dashboard-quantity').setValue('2');
@@ -138,7 +164,7 @@ describe('dashboard finder and attention', () => {
         await wrapper!.get('#dashboard-search').setValue('Tea');
         await vi.advanceTimersByTimeAsync(300);
         await flushPromises();
-        await wrapper!.findAll('button').find((button) => button.text() === 'Consume 1')!.trigger('click');
+        await wrapper!.findAll('button').find((button) => button.text() === 'Use 1')!.trigger('click');
         await wrapper!.get('#dashboard-location').setValue('2');
         await wrapper!.get('input[type="checkbox"]').setValue(true);
 
@@ -172,6 +198,7 @@ describe('dashboard finder and attention', () => {
         await flushPromises();
 
         expect(wrapper!.text()).toContain('Tea');
+        await wrapper!.get('button[aria-label^="More stock actions"]').trigger('click');
         await wrapper!.findAll('button').find((button) => button.text() === 'Resolve')!.trigger('click');
         await flushPromises();
 

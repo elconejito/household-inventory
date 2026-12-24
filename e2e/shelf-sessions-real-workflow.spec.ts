@@ -76,7 +76,7 @@ test('records opening stock, counts the selected shelf, and preserves balances a
     });
 
     await page.getByRole('button', { name: 'More stock actions for Paper Towels' }).click();
-    await page.getByRole('dialog', { name: 'Paper Towels', exact: true }).getByRole('button', { name: /Count on this shelf/ }).click();
+    await page.getByRole('dialog', { name: 'Paper Towels', exact: true }).getByRole('button', { name: /Set count/ }).click();
     const countItem = page.getByRole('dialog', { name: 'Count Paper Towels', exact: true });
     await countItem.getByLabel('Counted on this shelf').fill('3');
     await countItem.getByRole('button', { name: 'Save count', exact: true }).click();
@@ -85,7 +85,8 @@ test('records opening stock, counts the selected shelf, and preserves balances a
     await countReceipt.getByRole('button', { name: 'Done' }).click();
 
     const paperRow = page.getByRole('listitem').filter({ has: page.getByRole('link', { name: 'Paper Towels', exact: true }) });
-    await paperRow.getByRole('button', { name: 'Restock', exact: true }).click();
+    await paperRow.getByRole('button', { name: /^More stock actions/ }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Restock', exact: true }).click();
     const restock = page.getByRole('dialog', { name: 'Restock Paper Towels', exact: true });
     await restock.getByLabel('Quantity to add').fill('2');
     await expect(restock).toContainText('20 → 22 rolls');
